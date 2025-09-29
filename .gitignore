@@ -1,0 +1,18 @@
+@"
+# Node & build
+node_modules
+dist
+
+# Environment files
+.env
+frontend/.env
+backend/.env
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Vite / editor
+.vscode/
+.DS_Store
+"@ | Out-File -Encoding UTF8 .gitignore

@@ -22,3 +22,15 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Python backend
+**/venv/
+**/__pycache__/
+*.pyc
+
+# Environment variables and API keys
+.env
+.env.*
+
+# Uploaded datasets and local storage
+backend/storage/

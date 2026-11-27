@@ -27,7 +27,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <aside className="w-80 bg-white border-r border-gray-200 flex flex-col">
+    <aside className="w-80 shrink-0 bg-white border-r border-gray-200 flex flex-col h-full min-h-0 overflow-hidden">
       <div className="p-6 border-b border-gray-200">
         <h2 className="text-lg font-semibold text-gray-900 mb-4">Workspace</h2>
 

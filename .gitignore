@@ -16,3 +16,25 @@ __pycache__/
 .vscode/
 .DS_Store
 "@ | Out-File -Encoding UTF8 .gitignore
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Local uploaded data
+backend/storage/
+
+# Frontend generated files
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Editor files
+.vscode/

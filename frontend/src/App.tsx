@@ -1,24 +1,19 @@
-import React, { useState } from 'react';
-import  FileUpload  from './components/FileUpload';
-import { ChatInterface } from './components/ChatInterface';
-import  DataPreview  from './components/DataPreview';
-import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
-import { Database, FileText, MessageCircle } from 'lucide-react';
 
+import React, { useState } from "react";
+import { Database } from "lucide-react";
 
+import { ChatInterface } from "./components/ChatInterface";
+import DataPreview from "./components/DataPreview";
+import { Header } from "./components/Header";
+import { Sidebar } from "./components/Sidebar";
 
 interface UploadedFile {
   id: string;
   name: string;
   size: number;
   uploadedAt: Date;
-
-  // ✅ match DataPreview.tsx
   columns: string[];
-  preview: any[][];
-
-  // ✅ keep structured summary
+  preview: any[];
   summary: {
     rows: number;
     columns: number;
@@ -28,175 +23,290 @@ interface UploadedFile {
 
 interface ChatMessage {
   id: string;
-  type: 'user' | 'assistant';
+  type: "user" | "assistant";
   content: string;
   timestamp: Date;
   data?: {
-    chart?: any;
-    table?: any[];
+    chart?: string;
+    table?: Record<string, unknown>[];
     insights?: string[];
   };
 }
 
-function App() {
-  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
-  const [selectedFile, setSelectedFile] = useState<UploadedFile | null>(null);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [activeTab, setActiveTab] = useState<'upload' | 'data' | 'chat'>('upload');
+const API_URL = "http://127.0.0.1:8000";
 
-  const handleFileUpload = (file: UploadedFile) => {
-    setUploadedFiles(prev => [...prev, file]);
-    setSelectedFile(file);
-    setActiveTab('data');
-    
-    // Add welcome message for new file
-    const welcomeMessage: ChatMessage = {
-      id: Date.now().toString(),
-      type: 'assistant',
-      content: `File "${file.name}" has been successfully uploaded and processed! I found ${file.summary.rows} rows and ${file.summary.columns} columns. You can now ask me questions about your data.`,
-      timestamp: new Date(),
-      data: {
-        insights: [
-          `Dataset contains ${file.summary.rows.toLocaleString()} records`,
-          `${file.summary.columns} columns detected`,
-          `Data types: ${Object.entries(file.summary.dataTypes).map(([col, type]) => `${col}: ${type}`).slice(0, 3).join(', ')}${Object.keys(file.summary.dataTypes).length > 3 ? '...' : ''}`
-        ]
+// File Upload Component
+function FileUpload({
+  onFileUpload,
+}: {
+  onFileUpload: (file: UploadedFile) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  const uploadFile = async (file?: File) => {
+    if (!file) return;
+
+    setUploading(true);
+    setError("");
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch(`${API_URL}/upload`, {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.detail || "Unable to upload file.");
       }
-    };
-    setChatMessages([welcomeMessage]);
-  };
 
-  const handleChatMessage = (message: string) => {
-    if (!selectedFile) return;
-    
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      type: 'user',
-      content: message,
-      timestamp: new Date()
-    };
+      if (!result.file_id) {
+        throw new Error("Backend did not return a file ID.");
+      }
 
-    setChatMessages(prev => [...prev, userMessage]);
-
-    // Simulate AI processing
-    setTimeout(() => {
-      const aiResponse: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        type: 'assistant',
-        content: generateAIResponse(message, selectedFile),
-        timestamp: new Date(),
-        data: generateMockData(message)
+      const uploadedFile: UploadedFile = {
+        id: result.file_id,
+        name: result.filename || file.name,
+        size: result.size || file.size,
+        uploadedAt: new Date(result.uploaded_at || Date.now()),
+        columns: result.columns || [],
+        preview: result.preview || [],
+        summary: {
+          rows: result.summary?.rows ?? result.rows ?? 0,
+          columns:
+            result.summary?.columns ??
+            result.columns?.length ??
+            0,
+          dataTypes:
+            result.summary?.dataTypes ??
+            result.summary?.data_types ??
+            result.data_types ??
+            {},
+        },
       };
-      setChatMessages(prev => [...prev, aiResponse]);
-    }, 1500);
-  };
 
-  const generateAIResponse = (query: string, file: UploadedFile | null): string => {
-    if (!file) return "Please upload a file first to analyze your data.";
-    
-    const lowerQuery = query.toLowerCase();
-    
-    if (lowerQuery.includes('summary') || lowerQuery.includes('overview')) {
-      return `Here's a summary of your dataset "${file.name}": The file contains ${file.summary.rows} rows and ${file.summary.columns} columns. I've identified various data types and can help you analyze trends, patterns, and relationships in your data.`;
+      onFileUpload(uploadedFile);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to upload file."
+      );
+    } finally {
+      setUploading(false);
     }
-    
-    if (lowerQuery.includes('trend') || lowerQuery.includes('pattern')) {
-      return `I've analyzed the trends in your data. Based on the patterns I found, there are several interesting insights. The chart below shows the key trends over time.`;
-    }
-    
-    if (lowerQuery.includes('average') || lowerQuery.includes('mean')) {
-      return `I've calculated the averages for your numeric columns. The results show interesting patterns in your data distribution.`;
-    }
-    
-    if (lowerQuery.includes('correlation') || lowerQuery.includes('relationship')) {
-      return `I've analyzed the correlations between your data columns. The visualization below shows how different variables relate to each other.`;
-    }
-    
-    return `I've analyzed your query about "${query}" and found some interesting insights in your data. Let me show you what I discovered.`;
-  };
-
-  const generateMockData = (query: string) => {
-    const lowerQuery = query.toLowerCase();
-    
-    if (lowerQuery.includes('chart') || lowerQuery.includes('trend') || lowerQuery.includes('pattern')) {
-      return {
-        chart: {
-          type: 'line',
-          data: Array.from({length: 12}, (_, i) => ({
-            month: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][i],
-            value: Math.floor(Math.random() * 100) + 50
-          }))
-        }
-      };
-    }
-    
-    if (lowerQuery.includes('table') || lowerQuery.includes('data')) {
-      return {
-        table: Array.from({length: 5}, (_, i) => ({
-          id: i + 1,
-          category: `Category ${i + 1}`,
-          value: Math.floor(Math.random() * 1000),
-          percentage: `${Math.floor(Math.random() * 100)}%`
-        }))
-      };
-    }
-    
-    return {
-      insights: [
-        'Data quality score: 92%',
-        'Missing values detected in 3 columns',
-        'Outliers found in numeric columns',
-        'Strong correlation between key variables'
-      ]
-    };
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
+    <div className="rounded-lg border-2 border-dashed border-gray-300 bg-white p-8 text-center">
+      <label className="cursor-pointer">
+        <span className="font-medium text-blue-600">
+          {uploading ? "Uploading..." : "Choose a CSV or Excel file"}
+        </span>
+
+        <input
+          className="sr-only"
+          type="file"
+          accept=".csv,.xls,.xlsx"
+          disabled={uploading}
+          onChange={(event) => {
+            void uploadFile(event.target.files?.[0]);
+            event.currentTarget.value = "";
+          }}
+        />
+      </label>
+
+      <p className="mt-2 text-sm text-gray-500">
+        {uploading
+          ? "Please wait while your file is uploading..."
+          : "Upload an Excel or CSV file to analyze your data."}
+      </p>
+
+      {error && (
+        <p className="mt-3 text-sm text-red-600">{error}</p>
+      )}
+    </div>
+  );
+}
+
+// Main Application
+function App() {
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
+  const [selectedFile, setSelectedFile] =
+    useState<UploadedFile | null>(null);
+
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [activeTab, setActiveTab] =
+    useState<"upload" | "data" | "chat">("upload");
+
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Handle successful file upload
+  const handleFileUpload = (file: UploadedFile) => {
+    setUploadedFiles((prev) => [...prev, file]);
+    setSelectedFile(file);
+    setActiveTab("data");
+    setIsLoading(false);
+
+    const welcomeMessage: ChatMessage = {
+      id: Date.now().toString(),
+      type: "assistant",
+      content: `Your file "${file.name}" was uploaded successfully. It contains ${file.summary.rows} rows and ${file.summary.columns} columns. You can now ask questions about your data.`,
+      timestamp: new Date(),
+    };
+
+    setChatMessages([welcomeMessage]);
+  };
+
+  // Send question to FastAPI backend
+  const handleChatMessage = async (message: string) => {
+    if (!selectedFile?.id || isLoading) return;
+
+    const userMessage: ChatMessage = {
+      id: Date.now().toString(),
+      type: "user",
+      content: message,
+      timestamp: new Date(),
+    };
+
+    setChatMessages((prev) => [...prev, userMessage]);
+    setIsLoading(true);
+
+    try {
+      const response = await fetch(`${API_URL}/query`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          file_id: selectedFile.id,
+          query: message,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.detail || "Unable to process your question."
+        );
+      }
+
+      const insights: string[] = [];
+
+      if (result.sql) {
+        insights.push(`SQL executed: ${result.sql}`);
+      }
+
+      if (typeof result.rows_returned === "number") {
+        insights.push(`Rows returned: ${result.rows_returned}`);
+      }
+
+      const assistantMessage: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        type: "assistant",
+        content:
+          result.answer || "Your query was executed successfully.",
+        timestamp: new Date(),
+        data: {
+          chart:
+            typeof result.chart === "string"
+              ? result.chart
+              : undefined,
+          table: Array.isArray(result.table)
+            ? result.table
+            : [],
+          insights,
+        },
+      };
+
+      setChatMessages((prev) => [...prev, assistantMessage]);
+    } catch (error) {
+      console.error("Chat API error:", error);
+
+      const errorMessage: ChatMessage = {
+        id: (Date.now() + 2).toString(),
+        type: "assistant",
+        content:
+          error instanceof Error
+            ? `Sorry, I couldn't process your question. ${error.message}`
+            : "Something went wrong while processing your question.",
+        timestamp: new Date(),
+      };
+
+      setChatMessages((prev) => [...prev, errorMessage]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="h-screen bg-gray-50 flex flex-col overflow-hidden" >
       <Header />
-      
-      <div className="flex flex-1">
+
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar
-  files={uploadedFiles}
-  selectedFile={selectedFile}
-  onFileSelect={(file) => setSelectedFile(file)}
-  activeTab={activeTab}
-  onTabChange={(tab) => setActiveTab(tab)}
-/>
-        
-        <main className="flex-1 p-6">
-          {activeTab === 'upload' && (
+          files={uploadedFiles}
+          selectedFile={selectedFile}
+          onFileSelect={(file) => {
+            setSelectedFile(file);
+            setChatMessages([]);
+          }}
+          activeTab={activeTab}
+          onTabChange={(tab) => setActiveTab(tab)}
+        />
+
+        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto p-6">
+          {activeTab === "upload" && (
             <div className="max-w-4xl mx-auto">
               <div className="mb-8">
-                <h1 className="text-3xl font-bold text-gray-900 mb-2">Upload Your Data</h1>
-                <p className="text-gray-600">Upload an Excel file to start analyzing your data with AI-powered insights</p>
+                <h1 className="text-3xl font-bold text-gray-900 mb-2">
+                  Upload Your Data
+                </h1>
+
+                <p className="text-gray-600">
+                  Upload an Excel or CSV file to analyze your data.
+                </p>
               </div>
+
               <FileUpload onFileUpload={handleFileUpload} />
             </div>
           )}
-          
-          {activeTab === 'data' && selectedFile && (
+
+          {activeTab === "data" && selectedFile && (
             <div className="max-w-6xl mx-auto">
               <DataPreview file={selectedFile} />
             </div>
           )}
-          
-          {activeTab === 'chat' && (
+
+          {activeTab === "chat" && selectedFile && (
             <div className="max-w-4xl mx-auto h-full">
-              <ChatInterface 
+              <ChatInterface
                 messages={chatMessages}
                 onSendMessage={handleChatMessage}
                 selectedFile={selectedFile}
+                isLoading={isLoading}
               />
             </div>
           )}
-          
-          {activeTab === 'chat' && !selectedFile && (
+
+          {activeTab === "chat" && !selectedFile && (
             <div className="flex items-center justify-center h-full">
               <div className="text-center">
                 <Database className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                <h3 className="text-lg font-medium text-gray-900 mb-2">No Data Selected</h3>
-                <p className="text-gray-500">Upload and select a file to start chatting about your data</p>
+
+                <h3 className="text-lg font-medium text-gray-900 mb-2">
+                  No Data Selected
+                </h3>
+
+                <p className="text-gray-500">
+                  Upload and select a file to start chatting.
+                </p>
               </div>
             </div>
           )}

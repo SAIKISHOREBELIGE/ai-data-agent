@@ -1,40 +1,26 @@
-@"
-# Node & build
-node_modules
-dist
-
-# Environment files
-.env
-frontend/.env
-backend/.env
-
-# Python cache
-__pycache__/
-*.pyc
-
-# Vite / editor
-.vscode/
-.DS_Store
-"@ | Out-File -Encoding UTF8 .gitignore
-
-# Python
+﻿# Python
 venv/
 .venv/
+backend/venv/
+backend/.venv/
 __pycache__/
-*.pyc
+*.py[cod]
 
-# Environment secrets
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+backend/.env
+frontend/.env
 
-# Local uploaded data
+# Uploaded datasets and local storage
 backend/storage/
 
-# Frontend generated files
+# Frontend dependencies and build output
 node_modules/
 frontend/node_modules/
 frontend/dist/
 
-# Editor files
+# Editor and operating system files
 .vscode/
+.DS_Store

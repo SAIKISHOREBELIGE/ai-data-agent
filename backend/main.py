@@ -36,8 +36,14 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Load environment variables from backend/.env
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-OLLAMA_URL = "http://localhost:11434"
-OLLAMA_MODEL = "qwen2.5:3b"
+# AI provider configuration
+AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama").lower()
+
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 STORAGE_DIR = os.path.join(BASE_DIR, "storage")
 META_PATH = os.path.join(STORAGE_DIR, "metadata.json")
@@ -59,14 +65,22 @@ app = FastAPI(
     version="1.0.0"
 )
 
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 # ============================================================
 # 3. METADATA FUNCTIONS
@@ -481,39 +495,94 @@ def load_dataset(file_id: str) -> pd.DataFrame:
 
 
 
-def call_ollama(prompt: str) -> str:
-    """Send a prompt to the locally running Ollama model."""
 
-    payload = {
-        "model": OLLAMA_MODEL,
-        "prompt": prompt,
-        "stream": False,
-        "options": {
-            "temperature": 0
+def call_ai_model(prompt: str) -> str:
+    """Call the configured AI provider: Ollama locally or Gemini online."""
+
+    if AI_PROVIDER == "ollama":
+        payload = {
+            "model": OLLAMA_MODEL,
+            "prompt": prompt,
+            "stream": False,
+            "options": {"temperature": 0}
         }
-    }
 
-    request = Request(
-        f"{OLLAMA_URL}/api/generate",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
+        request = Request(
+            f"{OLLAMA_URL}/api/generate",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
 
-    try:
-        with urlopen(request, timeout=180) as response:
-            result = json.loads(response.read().decode("utf-8"))
+        try:
+            with urlopen(request, timeout=180) as response:
+                result = json.loads(response.read().decode("utf-8"))
 
-        answer = result.get("response", "").strip()
+            answer = result.get("response", "").strip()
 
-        if not answer:
-            raise ValueError("Ollama returned an empty response.")
+        except HTTPError as e:
+            details = e.read().decode("utf-8", errors="replace")
+            logger.exception("Ollama HTTP request failed")
+            raise RuntimeError(f"Ollama error: {details}")
 
-        return answer
+        except (URLError, TimeoutError) as e:
+            logger.exception("Ollama connection failed")
+            raise RuntimeError(f"Could not connect to Ollama: {e}")
 
-    except (URLError, HTTPError, TimeoutError) as e:
-        logger.exception("Ollama request failed")
-        raise RuntimeError(f"Could not connect to Ollama: {e}")
+    elif AI_PROVIDER == "gemini":
+        if not GEMINI_API_KEY:
+            raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+        payload = {
+            "model": GEMINI_MODEL,
+            "input": prompt
+        }
+
+        request = Request(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": GEMINI_API_KEY
+            },
+            method="POST"
+        )
+
+        try:
+            with urlopen(request, timeout=120) as response:
+                result = json.loads(response.read().decode("utf-8"))
+
+            answer = result.get("output_text", "").strip()
+
+            if not answer:
+                output_parts = []
+
+                for step in result.get("steps", []):
+                    if step.get("type") == "model_output":
+                        for item in step.get("content", []):
+                            if item.get("type") == "text":
+                                output_parts.append(item.get("text", ""))
+
+                answer = "\n".join(output_parts).strip()
+
+        except HTTPError as e:
+            details = e.read().decode("utf-8", errors="replace")
+            logger.exception("Gemini HTTP request failed")
+            raise RuntimeError(f"Gemini API error: {details}")
+
+        except (URLError, TimeoutError) as e:
+            logger.exception("Gemini connection failed")
+            raise RuntimeError(f"Could not connect to Gemini: {e}")
+
+    else:
+        raise RuntimeError(
+            f"Unsupported AI_PROVIDER: {AI_PROVIDER}"
+        )
+
+    if not answer:
+        raise RuntimeError(f"{AI_PROVIDER} returned an empty response.")
+
+    return answer
 
 
 def generate_sql_with_ollama(
@@ -556,9 +625,8 @@ Return exactly:
 <SQL>SELECT ...</SQL>
 """
 
-    # Call Ollama and extract the SQL from its response.
-    text_response = call_ollama(prompt)
-    logger.info("Raw Ollama response: %s", text_response[:500])
+    text_response = call_ai_model(prompt)
+    logger.info("Raw AI response: %s", text_response[:500])
 
     match = re.search(
         r"<SQL>\s*(.*?)\s*</SQL>",
@@ -569,23 +637,37 @@ Return exactly:
     if match:
         sql = match.group(1).strip()
     else:
-        # Also accept a plain SELECT statement or a SQL code block.
-        cleaned = re.sub(r"```\s*(?:sql)?", "", text_response, flags=re.I)
+        cleaned = re.sub(
+            r"```\s*(?:sql)?",
+            "",
+            text_response,
+            flags=re.I
+        )
         cleaned = cleaned.replace("```", "").strip()
-        match = re.search(r"\bSELECT\b[\s\S]*", cleaned, flags=re.I)
+
+        match = re.search(
+            r"\bSELECT\b[\s\S]*",
+            cleaned,
+            flags=re.I
+        )
+
         if not match:
             raise ValueError(
-                "Ollama did not return a valid SELECT query. "
+                "AI did not return a valid SELECT query. "
                 f"Response: {text_response[:300]}"
             )
+
         sql = match.group(0).strip()
 
     sql = sql.strip().rstrip(";").strip()
-    if not sql:
-        raise ValueError("Ollama returned empty SQL.")
 
-    logger.info("Ollama generated SQL: %s", sql)
+    if not sql:
+        raise ValueError("AI returned empty SQL.")
+
+    logger.info("AI generated SQL: %s", sql)
+
     return sql
+
 
 
 # ============================================================
@@ -1202,9 +1284,15 @@ def query(q: QueryIn):
 
 @app.get("/health")
 def health_check():
-
     return {
         "status": "healthy",
         "application": "AI Data Agent",
-        "ollama_configured": bool(OLLAMA_MODEL and OLLAMA_URL)
+        "ai_provider": AI_PROVIDER,
+        "ai_configured": (
+            bool(OLLAMA_MODEL and OLLAMA_URL)
+            if AI_PROVIDER == "ollama"
+            else bool(GEMINI_API_KEY)
+            if AI_PROVIDER == "gemini"
+            else False
+        )
     }
